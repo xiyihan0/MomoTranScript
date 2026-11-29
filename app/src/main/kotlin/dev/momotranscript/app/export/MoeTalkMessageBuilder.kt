@@ -30,6 +30,104 @@ object MoeTalkMessageBuilder {
         val name: String,
     )
 
+    data class EmittedTurnKey(
+        val type: String,
+        val no: String,
+        val index: String,
+        val name: String,
+        val isRight: Boolean,
+        val isCenter: Boolean,
+    )
+
+    private val codeHeadRegex = Regex("^(CH|NP)(\\d+)(.*)$")
+
+    /**
+     * Normalizes an uppercase filesystem avatar stem (e.g. `NONOMI`, `NONOMI_BG`, `CH0092_BG`)
+     * to MoeTalk's exact `Char.json` profile key (`nonomi`, `nonomi_BG`, `CH0092_BG`).
+     *
+     * MoeTalk's `loadhead()` uppercases filenames when loading `.webp`, but `isfirst()` in
+     * `MoeScript/CHAT.js:405` compares `sCharacter.index` case-sensitively!
+     */
+    fun normalizeMoetalkHead(
+        rawHead: String,
+        headMap: Map<String, String> = emptyMap(),
+    ): String {
+        val trimmed = rawHead.trim()
+        if (trimmed.isEmpty() || trimmed == "1" || trimmed.startsWith("custom-")) return trimmed
+        headMap[trimmed]?.let { return it }
+        headMap[trimmed.uppercase()]?.let { return it }
+
+        val upper = trimmed.uppercase()
+        var base = upper
+        var suffix = ""
+        for (suf in listOf("_L2D_2", "_L2D", "_BG")) {
+            if (base.endsWith(suf)) {
+                suffix = suf
+                base = base.removeSuffix(suf)
+                break
+            }
+        }
+        val m = codeHeadRegex.matchEntire(base)
+        return if (m != null) {
+            m.groupValues[1] + m.groupValues[2] + m.groupValues[3].lowercase() + suffix
+        } else {
+            base.lowercase() + suffix
+        }
+    }
+
+    /**
+     * Returns an explicit `name` override ONLY when [speaker] differs from MoeTalk's native
+     * default display name (`loadname(no)` in `MoeScript/CHAR.js`).
+     *
+     * Native MoeTalk messages omit `data.name` unless manually renamed, and `CHAT.js:412`
+     * compares `toString(cur.name) != toString(prev.name)` strictly. Omitting default names
+     * ensures newly inserted MoeTalk messages/CharFaces merge seamlessly with exported lines.
+     */
+    fun resolveExplicitOverrideName(
+        speaker: String,
+        scharNo: String,
+        defaultNames: Map<String, String> = emptyMap(),
+    ): String {
+        val sp = speaker.trim()
+        if (sp.isEmpty() || scharNo == "0") return ""
+        if (scharNo.startsWith("custom-")) return ""
+        val officialDefault = defaultNames[scharNo]?.trim()
+        if (!officialDefault.isNullOrEmpty()) {
+            return if (sp == officialDefault) "" else sp
+        }
+        // Fallback when running against a legacy catalog without `moetalk_default_names`:
+        // official BLDA full names end with their default given name (e.g. "十六夜野宫" -> "野宫").
+        if (sp == scharNo || (sp.length >= 2 && scharNo.endsWith(sp))) {
+            return ""
+        }
+        return sp
+    }
+
+    /**
+     * In MoeTalk (`CHAT.js:399-415`), `data.isFirst = true` means "FORCE show avatar even when
+     * the previous message is the same character". Normal speaker changes show the avatar
+     * automatically without `isFirst: true`; setting `isFirst: true` unnecessarily breaks merging
+     * when a user later inserts a new CharFace above the message.
+     */
+    fun shouldForceIsFirst(
+        isNewTurn: Boolean,
+        isProtagonist: Boolean,
+        isCenter: Boolean,
+        scharNo: String,
+        scharIndex: String,
+        explicitName: String,
+        isRight: Boolean,
+        prevEmitted: EmittedTurnKey?,
+    ): Boolean {
+        if (!isNewTurn || isProtagonist || isCenter || scharNo == "0") return false
+        val prev = prevEmitted ?: return false
+        if (prev.isCenter || (prev.type != "chat" && prev.type != "image")) return false
+        return prev.no == scharNo &&
+            prev.index == scharIndex &&
+            prev.name == explicitName &&
+            prev.isRight == isRight
+    }
+
     data class InsertPlacement(
         val scharNo: String,
         val scharIndex: String,

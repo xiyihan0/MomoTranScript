@@ -298,11 +298,12 @@ object BatchTranscriptionPipeline {
         ): Pair<String, String> {
             val gallery = avatarMatcher?.gallery
             if (vm.status == "matched" && vm.character.isNotBlank() && gallery != null) {
-                val head = if (vm.source == "moetalk:Char" && vm.assetId.startsWith("moetalk:Char/")) {
+                val rawHead = if (vm.source == "moetalk:Char" && vm.assetId.startsWith("moetalk:Char/")) {
                     vm.assetId.removePrefix("moetalk:Char/")
                 } else {
                     gallery.canonToDefaultHead[vm.character] ?: vm.skin.uppercase()
                 }
+                val head = gallery.resolveCanonicalHead(rawHead)
                 if (head.isNotBlank()) {
                     matchedOfficialAvatars++
                     return vm.character to head
@@ -411,7 +412,9 @@ object BatchTranscriptionPipeline {
             // Track active resolved speaker character + display name per side across consecutive items
             var lastLeftState: MoeTalkMessageBuilder.SideSpeakerState? = null
             var lastRightState: MoeTalkMessageBuilder.SideSpeakerState? = null
+            var lastEmittedKey: MoeTalkMessageBuilder.EmittedTurnKey? = null
             val canonToLastName = HashMap<String, String>()
+            val defaultNamesMap = avatarMatcher?.gallery?.catalog?.moetalkDefaultNames.orEmpty()
             val out = ArrayList<JsonObject>(messages.size)
 
             for ((msgIdx, m) in messages.withIndex()) {
@@ -479,6 +482,27 @@ object BatchTranscriptionPipeline {
                             }
                         }
 
+                        val explicitName = if (isProtagonist) {
+                            ""
+                        } else {
+                            MoeTalkMessageBuilder.resolveExplicitOverrideName(
+                                speaker = resolvedSpeaker,
+                                scharNo = scharPair.first,
+                                defaultNames = defaultNamesMap,
+                            )
+                        }
+                        val effectiveIsRight = m.isRight && !isProtagonist
+                        val forcedIsFirst = MoeTalkMessageBuilder.shouldForceIsFirst(
+                            isNewTurn = m.isFirstTurn,
+                            isProtagonist = isProtagonist,
+                            isCenter = false,
+                            scharNo = scharPair.first,
+                            scharIndex = scharPair.second,
+                            explicitName = explicitName,
+                            isRight = effectiveIsRight,
+                            prevEmitted = lastEmittedKey,
+                        )
+
                         out.add(
                             buildJsonObject {
                                 put("type", "chat")
@@ -491,10 +515,10 @@ object BatchTranscriptionPipeline {
                                     },
                                 )
                                 put("content", m.content)
-                                put("isFirst", m.isFirstTurn && !isProtagonist)
-                                put("isRight", m.isRight && !isProtagonist)
-                                if (resolvedSpeaker.isNotBlank() && !isProtagonist) {
-                                    put("name", resolvedSpeaker)
+                                put("isFirst", forcedIsFirst)
+                                put("isRight", effectiveIsRight)
+                                if (explicitName.isNotBlank()) {
+                                    put("name", explicitName)
                                 }
                                 if (headsObj != null) {
                                     put("heads", headsObj)
@@ -503,6 +527,14 @@ object BatchTranscriptionPipeline {
                                     put("time", m.note)
                                 }
                             },
+                        )
+                        lastEmittedKey = MoeTalkMessageBuilder.EmittedTurnKey(
+                            type = "chat",
+                            no = scharPair.first,
+                            index = scharPair.second,
+                            name = explicitName,
+                            isRight = effectiveIsRight,
+                            isCenter = false,
                         )
                     }
 
@@ -610,13 +642,45 @@ object BatchTranscriptionPipeline {
                             }
                         }
 
+                        val explicitImgName = if (placement.isCenter || placement.scharNo == "0") {
+                            ""
+                        } else {
+                            MoeTalkMessageBuilder.resolveExplicitOverrideName(
+                                speaker = placement.speakerName,
+                                scharNo = placement.scharNo,
+                                defaultNames = defaultNamesMap,
+                            )
+                        }
+                        val forcedImgFirst = MoeTalkMessageBuilder.shouldForceIsFirst(
+                            isNewTurn = placement.isFirst,
+                            isProtagonist = placement.scharNo == "0",
+                            isCenter = placement.isCenter,
+                            scharNo = placement.scharNo,
+                            scharIndex = placement.scharIndex,
+                            explicitName = explicitImgName,
+                            isRight = placement.isRight,
+                            prevEmitted = lastEmittedKey,
+                        )
+                        val normalizedPlacement = placement.copy(
+                            speakerName = explicitImgName,
+                            isFirst = forcedImgFirst,
+                        )
+
                         out.add(
                             MoeTalkMessageBuilder.buildImageMessageJson(
-                                placement = placement,
+                                placement = normalizedPlacement,
                                 content = content,
                                 fileRef = fileRef,
                                 note = m.note,
                             ),
+                        )
+                        lastEmittedKey = MoeTalkMessageBuilder.EmittedTurnKey(
+                            type = "image",
+                            no = normalizedPlacement.scharNo,
+                            index = normalizedPlacement.scharIndex,
+                            name = explicitImgName,
+                            isRight = normalizedPlacement.isRight,
+                            isCenter = normalizedPlacement.isCenter,
                         )
                     }
 
@@ -629,6 +693,7 @@ object BatchTranscriptionPipeline {
                                 put("content", m.content)
                             },
                         )
+                        lastEmittedKey = MoeTalkMessageBuilder.EmittedTurnKey("info", "0", "1", "", false, false)
                     }
 
                     "reply" -> {
@@ -640,6 +705,7 @@ object BatchTranscriptionPipeline {
                                 put("content", m.content)
                             },
                         )
+                        lastEmittedKey = MoeTalkMessageBuilder.EmittedTurnKey("reply", "0", "1", "", false, false)
                     }
 
                     "bond" -> {
@@ -658,6 +724,7 @@ object BatchTranscriptionPipeline {
                                 put("content", m.content)
                             },
                         )
+                        lastEmittedKey = MoeTalkMessageBuilder.EmittedTurnKey("heart", scharPair.first, scharPair.second, "", false, false)
                     }
                 }
             }

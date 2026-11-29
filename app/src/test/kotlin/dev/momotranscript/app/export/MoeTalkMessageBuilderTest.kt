@@ -235,4 +235,73 @@ class MoeTalkMessageBuilderTest {
         )
         assertNull(anchored)
     }
+
+    @Test
+    fun normalizesMoetalkHeadCasingToMatchNativeCharJson() {
+        val exactMap = mapOf(
+            "NONOMI" to "nonomi",
+            "CH0144_NOHELMET_BG" to "CH0144_NOHELMET_BG",
+            "SENSEI" to "SENSEI",
+            "YUSTINA_SR1" to "Yustina_SR1",
+        )
+        assertEquals("nonomi", MoeTalkMessageBuilder.normalizeMoetalkHead("NONOMI", exactMap))
+        assertEquals("CH0144_NOHELMET_BG", MoeTalkMessageBuilder.normalizeMoetalkHead("CH0144_NOHELMET_BG", exactMap))
+        assertEquals("SENSEI", MoeTalkMessageBuilder.normalizeMoetalkHead("SENSEI", exactMap))
+        assertEquals("Yustina_SR1", MoeTalkMessageBuilder.normalizeMoetalkHead("YUSTINA_SR1", exactMap))
+
+        // Fallback rule (even when running on an older catalog without moetalk_head_map)
+        assertEquals("nonomi", MoeTalkMessageBuilder.normalizeMoetalkHead("NONOMI"))
+        assertEquals("nonomi_BG", MoeTalkMessageBuilder.normalizeMoetalkHead("NONOMI_BG"))
+        assertEquals("shiroko_L2D_2", MoeTalkMessageBuilder.normalizeMoetalkHead("SHIROKO_L2D_2"))
+        assertEquals("CH0092_BG", MoeTalkMessageBuilder.normalizeMoetalkHead("CH0092_BG"))
+        assertEquals("NP0044_BG", MoeTalkMessageBuilder.normalizeMoetalkHead("NP0044_BG"))
+        assertEquals("custom-0001", MoeTalkMessageBuilder.normalizeMoetalkHead("custom-0001"))
+    }
+
+    @Test
+    fun omitsDefaultOfficialNameAndKeepsCustomRename() {
+        val defaultNames = mapOf("十六夜野宫" to "野宫", "黑见芹香" to "芹香")
+        // Default display name -> omitted so newly inserted native MoeTalk messages merge!
+        assertEquals("", MoeTalkMessageBuilder.resolveExplicitOverrideName("野宫", "十六夜野宫", defaultNames))
+        assertEquals("", MoeTalkMessageBuilder.resolveExplicitOverrideName("野宫", "十六夜野宫")) // fallback suffix rule
+        // Renamed speaker in fanfic -> preserved as explicit name override
+        assertEquals("野宫前辈", MoeTalkMessageBuilder.resolveExplicitOverrideName("野宫前辈", "十六夜野宫", defaultNames))
+        // Custom char already carries display name in TEMP.CHAR
+        assertEquals("", MoeTalkMessageBuilder.resolveExplicitOverrideName("路人甲", "custom-0001", defaultNames))
+    }
+
+    @Test
+    fun forcesIsFirstOnlyOnSameCharacterConsecutiveBreak() {
+        val sensei = MoeTalkMessageBuilder.EmittedTurnKey("chat", "0", "1", "", false, false)
+        val nonomi = MoeTalkMessageBuilder.EmittedTurnKey("chat", "十六夜野宫", "nonomi", "", false, false)
+
+        // Switching from Sensei -> Nonomi: MoeTalk auto-shows avatar, so do NOT force isFirst=true
+        // (allows a user to insert a new Nonomi CharFace above and merge cleanly!)
+        assertFalse(
+            MoeTalkMessageBuilder.shouldForceIsFirst(
+                isNewTurn = true,
+                isProtagonist = false,
+                isCenter = false,
+                scharNo = "十六夜野宫",
+                scharIndex = "nonomi",
+                explicitName = "",
+                isRight = false,
+                prevEmitted = sensei,
+            ),
+        )
+
+        // Same character Nonomi -> Nonomi with an explicit new avatar in screenshot: force isFirst=true
+        assertTrue(
+            MoeTalkMessageBuilder.shouldForceIsFirst(
+                isNewTurn = true,
+                isProtagonist = false,
+                isCenter = false,
+                scharNo = "十六夜野宫",
+                scharIndex = "nonomi",
+                explicitName = "",
+                isRight = false,
+                prevEmitted = nonomi,
+            ),
+        )
+    }
 }

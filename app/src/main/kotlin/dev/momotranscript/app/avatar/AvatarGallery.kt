@@ -67,6 +67,8 @@ data class AvatarCatalog(
     val chars: List<CatalogChar> = emptyList(),
     val skins: List<CatalogSkin> = emptyList(),
     val emojis: List<CatalogEmoji> = emptyList(),
+    @SerialName("moetalk_head_map") val moetalkHeadMap: Map<String, String> = emptyMap(),
+    @SerialName("moetalk_default_names") val moetalkDefaultNames: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -259,12 +261,13 @@ class AvatarGallery(
         for (ch in catalog.chars) {
             if (ch.source != "moetalk:Char") continue
             official.add(ch.character)
-            val head = if (ch.assetId.startsWith("moetalk:Char/")) {
+            val rawHead = if (ch.assetId.startsWith("moetalk:Char/")) {
                 ch.assetId.removePrefix("moetalk:Char/")
             } else {
                 ch.skin
             }
-            if (head.isEmpty()) continue
+            if (rawHead.isEmpty()) continue
+            val head = resolveCanonicalHead(rawHead)
             val p = prioRank[ch.variant] ?: 3
             if (ch.character !in headMap || p < (prioMap[ch.character] ?: 99)) {
                 headMap[ch.character] = head
@@ -325,6 +328,15 @@ class AvatarGallery(
             emojiChunks = emptyList()
         }
     }
+
+    fun resolveCanonicalHead(rawHead: String): String =
+        dev.momotranscript.app.export.MoeTalkMessageBuilder.normalizeMoetalkHead(
+            rawHead = rawHead,
+            headMap = catalog.moetalkHeadMap,
+        )
+
+    fun defaultDisplayName(canon: String): String? =
+        catalog.moetalkDefaultNames[canon]
 
     /**
      * Projects a normalized 768-d CCIP embedding into the gallery's SVD-K subspace when SVD
