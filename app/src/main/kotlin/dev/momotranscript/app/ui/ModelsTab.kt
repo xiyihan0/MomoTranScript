@@ -61,6 +61,7 @@ import dev.momotranscript.app.model.ModelDownloadProgress
 import dev.momotranscript.app.model.ModelPackSpec
 import dev.momotranscript.app.model.ModelPackStatus
 import dev.momotranscript.app.model.ModelScopeConfig
+import dev.momotranscript.app.update.AppReleaseInfo
 
 @Composable
 fun ModelsTab(
@@ -74,6 +75,11 @@ fun ModelsTab(
     isJobRunning: Boolean,
     packInspectNote: String,
     coreVersion: String,
+    availableUpdate: AppReleaseInfo?,
+    isCheckingUpdate: Boolean,
+    updateStatusNote: String?,
+    onCheckUpdate: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
     onDownloadPack: (ModelPackSpec) -> Unit,
     onCancelDownload: () -> Unit,
     onDeletePack: (ModelPackSpec) -> Unit,
@@ -386,18 +392,65 @@ fun ModelsTab(
             }
         }
 
-        // 3. Subtle technical engine info footer
+        // 3. Technical engine info & in-app update footer
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainer,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "端侧引擎信息 · v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "端侧引擎与版本 · v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (!updateStatusNote.isNullOrBlank()) {
+                            Text(
+                                text = updateStatusNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (availableUpdate != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (availableUpdate != null) {
+                        Button(
+                            onClick = onOpenUpdateDialog,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "更新 v${availableUpdate.versionName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = onCheckUpdate,
+                            enabled = !isCheckingUpdate,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isCheckingUpdate) "检查中…" else "检查更新",
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = coreVersion,
                     style = MaterialTheme.typography.labelSmall,

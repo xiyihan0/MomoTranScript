@@ -122,7 +122,13 @@ import dev.momotranscript.app.model.ModelScopeConfig
 import dev.momotranscript.app.model.ModelScopeDownloader
 import dev.momotranscript.app.nativecore.NativeCore
 import dev.momotranscript.app.ui.DetectionOverlayViewer
+import dev.momotranscript.app.ui.AppUpdateDialog
 import dev.momotranscript.app.ui.ModelsTab
+import dev.momotranscript.app.update.ApkDownloadProgress
+import dev.momotranscript.app.update.AppReleaseInfo
+import dev.momotranscript.app.update.AppUpdater
+import dev.momotranscript.app.update.InstallLaunchResult
+import dev.momotranscript.app.update.UpdateCheckOutcome
 import dev.momotranscript.app.ui.MomoScriptViewer
 import dev.momotranscript.app.ui.PagePreviewRecord
 import dev.momotranscript.app.ui.theme.MomoTranScriptTheme
@@ -355,6 +361,75 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
     var downloadProgress by remember { mutableStateOf<ModelDownloadProgress?>(null) }
     var downloadError by remember { mutableStateOf<String?>(null) }
 
+    // In-app update state (ModelScope primary mirror + GitHub Releases fallback)
+    var availableUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusNote by remember { mutableStateOf<String?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var isDownloadingApk by remember { mutableStateOf(false) }
+    var apkDownloadProgress by remember { mutableStateOf<ApkDownloadProgress?>(null) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var needsInstallPermission by remember { mutableStateOf(false) }
+    var apkDownloadError by remember { mutableStateOf<String?>(null) }
+    var apkDownloadJob by remember { mutableStateOf<Job?>(null) }
+
+    fun triggerUpdateCheck(manual: Boolean) {
+        if (isCheckingUpdate) return
+        isCheckingUpdate = true
+        if (manual) updateStatusNote = "正在检查新版本…"
+        scope.launch {
+            try {
+                when (
+                    val outcome = AppUpdater.checkForUpdate(
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = BuildConfig.VERSION_CODE,
+                        msConfig = msConfig,
+                    )
+                ) {
+                    is UpdateCheckOutcome.UpdateAvailable -> {
+                        availableUpdate = outcome.release
+                        updateStatusNote = "发现新版本 v${outcome.release.versionName}（${outcome.release.sourceLabel}）"
+                        if (manual) {
+                            apkDownloadError = null
+                            showUpdateDialog = true
+                        }
+                    }
+                    is UpdateCheckOutcome.UpToDate -> {
+                        availableUpdate = null
+                        updateStatusNote = "已是最新版本 v${BuildConfig.VERSION_NAME}"
+                        if (manual) {
+                            Toast.makeText(context, "当前已是最新版本 v${BuildConfig.VERSION_NAME}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    is UpdateCheckOutcome.Failed -> {
+                        if (manual) {
+                            updateStatusNote = "检查失败：${outcome.message}"
+                            Toast.makeText(context, "检查更新失败：${outcome.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            } finally {
+                isCheckingUpdate = false
+            }
+        }
+    }
+
+    fun launchDownloadedApk(apkFile: File) {
+        when (val res = AppUpdater.launchApkInstaller(context, apkFile)) {
+            InstallLaunchResult.Launched -> {
+                needsInstallPermission = false
+                apkDownloadError = null
+            }
+            InstallLaunchResult.NeedsUnknownSourcesPermission -> {
+                needsInstallPermission = true
+                apkDownloadError = null
+            }
+            is InstallLaunchResult.Failed -> {
+                apkDownloadError = res.message
+            }
+        }
+    }
+
     var inputSummary by remember { mutableStateOf<BatchInputSummary?>(null) }
     var isScanningInput by remember { mutableStateOf(false) }
     var isImportingModels by remember { mutableStateOf(false) }
@@ -415,6 +490,7 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
     }
 
     LaunchedEffect(Unit) {
+        triggerUpdateCheck(manual = false)
         withContext(Dispatchers.IO) { refreshResumableJob() }
         // If there is an unfinished checkpoint on cold start, pre-load its partial result for immediate preview
         val res = resumableJob
@@ -885,6 +961,27 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
                     }
                 },
                 actions = {
+                    if (availableUpdate != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    apkDownloadError = null
+                                    showUpdateDialog = true
+                                },
+                        ) {
+                            Text(
+                                text = "新版本 v${availableUpdate!!.versionName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
                     // Compact clickable status chip -> jumps straight to Models tab
                     val readyBg = Color(0xFFE6F6EC)
                     val readyFg = Color(0xFF1B7A43)
@@ -1200,6 +1297,14 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
                     isJobRunning = isJobRunning,
                     packInspectNote = packInspectNote,
                     coreVersion = coreVersion,
+                    availableUpdate = availableUpdate,
+                    isCheckingUpdate = isCheckingUpdate,
+                    updateStatusNote = updateStatusNote,
+                    onCheckUpdate = { triggerUpdateCheck(manual = true) },
+                    onOpenUpdateDialog = {
+                        apkDownloadError = null
+                        showUpdateDialog = true
+                    },
                     onDownloadPack = { pack ->
                         downloadError = null
                         downloadingPackId = pack.id
@@ -1241,6 +1346,64 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
                 )
             }
         }
+    }
+
+    val pendingRelease = availableUpdate
+    if (showUpdateDialog && pendingRelease != null) {
+        AppUpdateDialog(
+            release = pendingRelease,
+            isDownloading = isDownloadingApk,
+            downloadProgress = apkDownloadProgress,
+            downloadedApk = downloadedApkFile,
+            needsInstallPermission = needsInstallPermission,
+            errorMessage = apkDownloadError,
+            onStartDownload = {
+                apkDownloadError = null
+                needsInstallPermission = false
+                isDownloadingApk = true
+                apkDownloadProgress = ApkDownloadProgress(0L, pendingRelease.sizeBytes, 0L, pendingRelease.sourceLabel)
+                apkDownloadJob = scope.launch {
+                    try {
+                        val file = AppUpdater.downloadUpdateApk(
+                            context = context,
+                            release = pendingRelease,
+                            msConfig = msConfig,
+                        ) { prog ->
+                            apkDownloadProgress = prog
+                        }
+                        downloadedApkFile = file
+                        launchDownloadedApk(file)
+                    } catch (_: CancellationException) {
+                        apkDownloadError = "已取消下载"
+                    } catch (e: Exception) {
+                        apkDownloadError = e.message ?: "安装包下载失败，可尝试通过浏览器下载"
+                    } finally {
+                        isDownloadingApk = false
+                        apkDownloadProgress = null
+                        apkDownloadJob = null
+                    }
+                }
+            },
+            onCancelDownload = { apkDownloadJob?.cancel() },
+            onInstallNow = {
+                downloadedApkFile?.let { launchDownloadedApk(it) }
+            },
+            onOpenInstallPermissionSettings = {
+                runCatching {
+                    context.startActivity(AppUpdater.createUnknownSourcesSettingsIntent(context))
+                }.onFailure {
+                    Toast.makeText(context, "无法打开安装权限设置，请在系统设置中手动允许", Toast.LENGTH_LONG).show()
+                }
+            },
+            onOpenReleaseWebPage = {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pendingRelease.htmlUrl)))
+                }.onFailure {
+                    Toast.makeText(context, "无法打开浏览器", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showUpdateDialog = false },
+        )
     }
 }
 
@@ -2251,7 +2414,7 @@ private fun PrivacyConsentScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
-                            text = "• 网络仅用于下载模型：在您点击「同意」前不会发起任何网络请求；后续联网仅用于您主动从配置源下载离线识别模型包。",
+                            text = "• 网络仅用于下载模型与检查更新：在您点击「同意」前不会发起任何网络请求；后续联网仅用于从配置源下载离线识别模型包与检查应用版本更新。",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

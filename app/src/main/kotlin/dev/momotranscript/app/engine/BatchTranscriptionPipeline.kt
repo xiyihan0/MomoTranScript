@@ -13,6 +13,7 @@ import dev.momotranscript.app.avatar.ExpressionDecoder
 import dev.momotranscript.app.avatar.InsertVisualMatch
 import dev.momotranscript.app.avatar.OnnxAvatarMatcher
 import dev.momotranscript.app.export.MoeTalkBranchPacker
+import dev.momotranscript.app.export.MoeTalkMessageBuilder
 import dev.momotranscript.app.input.BatchInputSummary
 import dev.momotranscript.app.input.PdfDocumentExtractor
 import dev.momotranscript.app.nativecore.NativeAssembledMessage
@@ -395,15 +396,29 @@ object BatchTranscriptionPipeline {
                 }
             }
 
-            // Track active resolved speaker character per side across consecutive bubbles
-            var lastLeftChar: Pair<String, String>? = null
-            var lastRightChar: Pair<String, String>? = null
+            // Estimate left/right bubble alignment edges so wide left-aligned CharFaces
+            // flush with the bubble column (`x0 ~= bubble_left.x0`) are not mistaken for `isCenter`.
+            val leftColX0 = MoeTalkMessageBuilder.medianOrNull(
+                messages.mapNotNull { m -> if (m.kind == "bubble_left" && m.box.size == 4) m.box[0] else null },
+            )
+            val rightColX1 = MoeTalkMessageBuilder.medianOrNull(
+                messages.mapNotNull { m -> if (m.kind == "bubble_right" && m.box.size == 4) m.box[2] else null },
+            )
+            val resetY0s = elements.mapNotNull { el ->
+                if ((el.classId == 4 || el.classId == 6) && el.box.size == 4) el.box[1] else null
+            }
+
+            // Track active resolved speaker character + display name per side across consecutive items
+            var lastLeftState: MoeTalkMessageBuilder.SideSpeakerState? = null
+            var lastRightState: MoeTalkMessageBuilder.SideSpeakerState? = null
+            val canonToLastName = HashMap<String, String>()
             val out = ArrayList<JsonObject>(messages.size)
 
-            for (m in messages) {
+            for ((msgIdx, m) in messages.withIndex()) {
                 when (m.kind) {
                     "bubble_left", "bubble_right" -> {
                         val isProtagonist = m.isRight && m.speaker.isBlank()
+                        val sidePrev = if (m.isRight) lastRightState else lastLeftState
                         var headsObj: JsonObject? = null
                         val scharPair: Pair<String, String> = if (isProtagonist) {
                             "0" to "1"
@@ -429,8 +444,8 @@ object BatchTranscriptionPipeline {
                                     }
                                 }
                                 resolved[0]
-                            } else if (!m.isFirstTurn && (if (m.isRight) lastRightChar else lastLeftChar) != null) {
-                                (if (m.isRight) lastRightChar else lastLeftChar)!!
+                            } else if (!m.isFirstTurn && sidePrev != null) {
+                                sidePrev.no to sidePrev.index
                             } else {
                                 // Resolve directly from official speaker alias if unambiguous, else custom char
                                 val officialFromName = resolveOfficialFromSpeakerName(avatarMatcher, m.speaker)
@@ -445,8 +460,23 @@ object BatchTranscriptionPipeline {
                             }
                         }
 
+                        val resolvedSpeaker = when {
+                            isProtagonist -> ""
+                            m.speaker.isNotBlank() -> m.speaker
+                            !m.isFirstTurn && sidePrev != null && sidePrev.no == scharPair.first -> sidePrev.name
+                            else -> ""
+                        }
+
                         if (!isProtagonist) {
-                            if (m.isRight) lastRightChar = scharPair else lastLeftChar = scharPair
+                            val newState = MoeTalkMessageBuilder.SideSpeakerState(
+                                no = scharPair.first,
+                                index = scharPair.second,
+                                name = resolvedSpeaker,
+                            )
+                            if (m.isRight) lastRightState = newState else lastLeftState = newState
+                            if (resolvedSpeaker.isNotBlank()) {
+                                canonToLastName[scharPair.first] = resolvedSpeaker
+                            }
                         }
 
                         out.add(
@@ -463,8 +493,8 @@ object BatchTranscriptionPipeline {
                                 put("content", m.content)
                                 put("isFirst", m.isFirstTurn && !isProtagonist)
                                 put("isRight", m.isRight && !isProtagonist)
-                                if (m.speaker.isNotBlank() && !isProtagonist) {
-                                    put("name", m.speaker)
+                                if (resolvedSpeaker.isNotBlank() && !isProtagonist) {
+                                    put("name", resolvedSpeaker)
                                 }
                                 if (headsObj != null) {
                                     put("heads", headsObj)
@@ -512,33 +542,81 @@ object BatchTranscriptionPipeline {
                             fileRef = embedIllustration(rgb, imgW, imgH, b)
                         }
 
-                        val offset = if (b != null) (b.x0 + b.x1) - imgW else 0
-                        val isCenter = b == null || abs(offset) < imgW * 0.08f
-                        val isRight = !isCenter && offset > 0
-                        val scharPair = when {
-                            isCenter -> "0" to "1"
-                            isRight -> lastRightChar ?: ("0" to "1")
-                            else -> lastLeftChar ?: ("0" to "1")
+                        val anchoredAv = if (b != null) {
+                            MoeTalkMessageBuilder.findAnchoredAvatarForInsert(
+                                insBox = b,
+                                avatarElems = avatarElems,
+                                insertElems = insertElems,
+                                resetY0s = resetY0s,
+                                imgW = imgW,
+                                preferredIsRight = if (m.speaker.isNotBlank() || m.isFirstTurn) m.isRight else null,
+                            )
+                        } else {
+                            null
+                        }
+                        val anchoredResolved = anchoredAv
+                            ?.let { avatarMatchesByElemId[it.id] }
+                            .orEmpty()
+                            .map { vm -> resolveCharFromVisual(vm, m.speaker, rgb, imgW, imgH) }
+
+                        val nextMsg = messages.getOrNull(msgIdx + 1)
+                        val nextSameSideSpeaker = if (
+                            nextMsg != null &&
+                            (nextMsg.kind == "bubble_left" || nextMsg.kind == "bubble_right") &&
+                            !nextMsg.isFirstTurn &&
+                            nextMsg.speaker.isNotBlank()
+                        ) {
+                            nextMsg.speaker
+                        } else {
+                            null
+                        }
+
+                        val placement = MoeTalkMessageBuilder.resolveInsertPlacement(
+                            msg = m,
+                            box = b,
+                            imgW = imgW,
+                            leftColX0 = leftColX0,
+                            rightColX1 = rightColX1,
+                            anchoredAvatar = anchoredAv,
+                            anchoredAvatarResolved = anchoredResolved,
+                            insVm = insVm,
+                            lastLeftState = lastLeftState,
+                            lastRightState = lastRightState,
+                            canonToLastName = canonToLastName,
+                            nextSameSideSpeaker = nextSameSideSpeaker,
+                            resolveOfficialFromSpeakerName = { sp -> resolveOfficialFromSpeakerName(avatarMatcher, sp) },
+                            resolveOfficialHeadForCanon = { canon -> gallery?.canonToDefaultHead?.get(canon) },
+                            ensureCustomChar = { key, dispName, cropBox ->
+                                ensureCustomChar(
+                                    clusterKey = key,
+                                    displayName = dispName,
+                                    rgb = rgb,
+                                    imgW = imgW,
+                                    imgH = imgH,
+                                    cropBox = cropBox,
+                                )
+                            },
+                        )
+
+                        if (placement.updatesSideState && placement.scharNo != "0") {
+                            val newState = MoeTalkMessageBuilder.SideSpeakerState(
+                                no = placement.scharNo,
+                                index = placement.scharIndex,
+                                name = placement.speakerName,
+                            )
+                            if (placement.isRight) lastRightState = newState else lastLeftState = newState
+                            if (placement.speakerName.isNotBlank()) {
+                                canonToLastName[placement.scharNo] = placement.speakerName
+                            }
                         }
 
                         out.add(
-                            buildJsonObject {
-                                put("type", "image")
-                                put("replyDepth", 0)
-                                put(
-                                    "sCharacter",
-                                    buildJsonObject {
-                                        put("no", scharPair.first)
-                                        put("index", scharPair.second)
-                                    },
-                                )
-                                put("content", content)
-                                put("file", fileRef)
-                                put("isFirst", false)
-                                put("isRight", isRight && scharPair.first != "0")
-                                put("isCenter", isCenter)
-                                if (m.note.isNotBlank()) put("time", m.note)
-                            },
+                            MoeTalkMessageBuilder.buildImageMessageJson(
+                                placement = placement,
+                                content = content,
+                                fileRef = fileRef,
+                                note = m.note,
+                            ),
                         )
                     }
 
@@ -565,7 +643,7 @@ object BatchTranscriptionPipeline {
                     }
 
                     "bond" -> {
-                        val scharPair = lastLeftChar ?: ("0" to "1")
+                        val scharPair = lastLeftState?.let { it.no to it.index } ?: ("0" to "1")
                         out.add(
                             buildJsonObject {
                                 put("type", "heart")
