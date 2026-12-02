@@ -107,7 +107,7 @@ fun DetectionOverlayViewer(
     if (pages.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = "完成一次离线转录后，可在此查看原图矢量打框对照",
+                text = "转录完成后可在此查看打框对照",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

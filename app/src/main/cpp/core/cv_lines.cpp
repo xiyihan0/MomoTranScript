@@ -539,6 +539,7 @@ std::vector<TextLineProposal> segment_physical_lines(
 
     PolarityChoice best;
     const int rim_y = std::max(4, std::min(7, static_cast<int>(std::lround(h * 0.08))));
+    const int rim_x = std::max(4, std::min(8, static_cast<int>(std::lround(w * 0.05))));
 
     for (int p = 0; p < 2; ++p) {
         const bool light = (p == 1);
@@ -569,8 +570,13 @@ std::vector<TextLineProposal> segment_physical_lines(
             if (!tight) {
                 const bool is_rim =
                     (ch <= 4 && cw >= w * 0.72 && (st.min_y <= rim_y || st.max_y + 1 >= h - rim_y)) ||
-                    (cw <= 4 && ch >= h * 0.72 && (st.min_x <= 4 || st.max_x + 1 >= w - 4)) ||
-                    (cw >= w * 0.80 && ch >= h * 0.65 && st.min_y <= 4 && st.max_y + 1 >= h - 4 &&
+                    (cw <= rim_x && ch >= h * 0.72 && (st.min_x <= 4 || st.max_x + 1 >= w - 4)) ||
+                    (cw <= rim_x && ch <= rim_y &&
+                     (st.min_x <= 2 || st.max_x + 1 >= w - 2) &&
+                     (st.min_y <= 2 || st.max_y + 1 >= h - 2)) ||
+                    (cw >= w * 0.80 && ch >= h * 0.65 &&
+                     (st.min_y <= rim_y || st.max_y + 1 >= h - rim_y) &&
+                     (st.min_x <= 4 || st.max_x + 1 >= w - 4) &&
                      st.pixels < cw * ch * 0.35);
                 if (is_rim) {
                     rim_candidates.push_back(i);
@@ -619,6 +625,25 @@ std::vector<TextLineProposal> segment_physical_lines(
             for (int i = 1; i < final_comp_count; ++i) {
                 if (enters_body[i] || !comp_from_ext[i]) {
                     valid[i] = 1;
+                }
+            }
+            if (!tight) {
+                std::vector<int> post_rim;
+                bool any_post_valid = false;
+                for (int i = 1; i < final_comp_count; ++i) {
+                    if (!valid[i]) continue;
+                    const auto& st = stats[i];
+                    const int cw = st.max_x - st.min_x + 1;
+                    const int ch = st.max_y - st.min_y + 1;
+                    if (ch <= 4 && cw >= w * 0.72 && (st.min_y <= rim_y || st.max_y + 1 >= h - rim_y)) {
+                        post_rim.push_back(i);
+                        valid[i] = 0;
+                    } else {
+                        any_post_valid = true;
+                    }
+                }
+                if (!any_post_valid && !post_rim.empty()) {
+                    for (int idx : post_rim) valid[idx] = 1;
                 }
             }
         }
@@ -710,7 +735,24 @@ std::vector<TextLineProposal> segment_physical_lines(
             const bool close = static_cast<float>(gap) < typical * 0.4f;
             const int prev_h = prev_bot - prev_top;
             const int cur_h = bottom - top;
-            const bool short_part = close && static_cast<float>(std::min(cur_h, prev_h)) < typical * 0.35f;
+            bool short_part = close && static_cast<float>(std::min(cur_h, prev_h)) < typical * 0.35f;
+            if (!short_part && !tight && cur_h < prev_h &&
+                static_cast<float>(gap) < static_cast<float>(prev_h) * 0.35f &&
+                static_cast<float>(cur_h) <= static_cast<float>(prev_h) * 0.35f &&
+                static_cast<float>(bottom - prev_top) <= static_cast<float>(prev_h) * 1.8f) {
+                bool x_overlap = false;
+                for (int x = 0; x < w && !x_overlap; ++x) {
+                    bool in_prev = false;
+                    for (int y = prev_top; y < prev_bot; ++y) {
+                        if (best.ink[static_cast<size_t>(y) * w + x]) { in_prev = true; break; }
+                    }
+                    if (!in_prev) continue;
+                    for (int y = top; y < bottom; ++y) {
+                        if (best.ink[static_cast<size_t>(y) * w + x]) { x_overlap = true; break; }
+                    }
+                }
+                short_part = x_overlap;
+            }
 
             bool glyph_parts = false;
             if (tight && close) {
@@ -776,6 +818,21 @@ std::vector<TextLineProposal> segment_physical_lines(
             std::min(y1, ink_box.y1 + 2),
         };
         out.push_back(TextLineProposal{ink_box, padded, best.light});
+    }
+    if (!tight && out.size() > 1) {
+        std::vector<TextLineProposal> kept;
+        kept.reserve(out.size());
+        for (const auto& prop : out) {
+            const int pw = prop.ink_box.x1 - prop.ink_box.x0;
+            const int ph = prop.ink_box.y1 - prop.ink_box.y0;
+            const bool edge_rim =
+                ph <= 4 && pw >= w * 0.72 &&
+                (prop.ink_box.y0 - y0 <= rim_y || y1 - prop.ink_box.y1 <= rim_y);
+            if (!edge_rim) kept.push_back(prop);
+        }
+        if (!kept.empty()) {
+            out = std::move(kept);
+        }
     }
     return out;
 }

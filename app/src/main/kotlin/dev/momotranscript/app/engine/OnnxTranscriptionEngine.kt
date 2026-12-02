@@ -255,7 +255,7 @@ class OnnxTranscriptionEngine(
             val ih = line.inkHeight
             if (iw <= 0 || ih <= 0) return 0
             val ratio = iw.toFloat() / ih.toFloat()
-            return if (ih <= maxOf(5.0f, medInkH * 0.42f) && ratio in 2.5f..45.0f) medBoxH else 0
+            return if (ih <= maxOf(5.0f, medInkH * 0.42f) && ratio in 2.5f..90.0f) medBoxH else 0
         }
         val shortPadCount = allLines.count { shortLineTargetH(it.box) > 0 }
         onLog?.invoke(

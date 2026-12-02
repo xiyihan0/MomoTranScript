@@ -1078,11 +1078,6 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
                     onToggleCcip = { useCcipVisualMatch = it },
                     useCfid6Extension = useCfid6Extension,
                     onToggleCfid6 = { useCfid6Extension = it },
-                    backendMode = selectedBackendMode,
-                    onSelectBackendMode = { mode ->
-                        selectedBackendMode = mode
-                        saveBackendMode(context, mode)
-                    },
                     isJobRunning = isJobRunning,
                     batchProgress = batchProgress,
                     resumableJob = resumableJob,
@@ -1288,7 +1283,12 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
                     onSaveConfig = { updated ->
                         msConfig = updated
                         saveModelScopeConfig(context, updated)
-                        Toast.makeText(context, "已保存 ModelScope 源设置", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "已保存模型源设置", Toast.LENGTH_SHORT).show()
+                    },
+                    backendMode = selectedBackendMode,
+                    onSelectBackendMode = { mode ->
+                        selectedBackendMode = mode
+                        saveBackendMode(context, mode)
                     },
                     downloadingPackId = downloadingPackId,
                     downloadProgress = downloadProgress,
@@ -1422,8 +1422,6 @@ private fun TranscribeTab(
     onToggleCcip: (Boolean) -> Unit,
     useCfid6Extension: Boolean,
     onToggleCfid6: (Boolean) -> Unit,
-    backendMode: Int,
-    onSelectBackendMode: (Int) -> Unit,
     isJobRunning: Boolean,
     batchProgress: BatchProgress?,
     resumableJob: ResumableJobInfo?,
@@ -1447,15 +1445,15 @@ private fun TranscribeTab(
     onDiscardResumable: (ResumableJobInfo) -> Unit,
     onStopTranscription: () -> Unit,
 ) {
-    var expandLogs by remember { mutableStateOf(true) }
+    var expandLogs by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1. 3 equal-width tactile source picker tiles
+        // 1. 3 equal-width source picker tiles
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1463,7 +1461,6 @@ private fun TranscribeTab(
             SourcePickerTile(
                 icon = Icons.Rounded.Add,
                 title = "图片",
-                subtitle = "相册多选",
                 tint = MaterialTheme.colorScheme.primary,
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 enabled = !isJobRunning,
@@ -1473,7 +1470,6 @@ private fun TranscribeTab(
             SourcePickerTile(
                 icon = Icons.Rounded.List,
                 title = "文件夹",
-                subtitle = "自然序批量",
                 tint = MaterialTheme.colorScheme.secondary,
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 enabled = !isJobRunning,
@@ -1482,8 +1478,7 @@ private fun TranscribeTab(
             )
             SourcePickerTile(
                 icon = Icons.Rounded.Menu,
-                title = "PDF 合集",
-                subtitle = "无损抽原图",
+                title = "PDF",
                 tint = MaterialTheme.colorScheme.tertiary,
                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                 enabled = !isJobRunning,
@@ -1495,15 +1490,15 @@ private fun TranscribeTab(
         // 2. Selected input preview card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (isScanningInput) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     Text(
-                        text = "正在流式索引原图与切窗计划…",
+                        text = "正在读取文件…",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1516,18 +1511,12 @@ private fun TranscribeTab(
                 } else when (inputSummary) {
                     null -> {
                         Text(
-                            text = "尚未选择输入对象",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "点击上方选择长图、图片目录或嵌入式 PDF；也可在 QQ / 相册 / 贴吧里直接「分享」给 MomoTranScript。",
+                            text = "选择图片、文件夹或 PDF，或从其他应用分享至此",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     is BatchInputSummary.Images -> {
-                        val totalWin = inputSummary.items.sumOf { it.plannedWindows }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1543,7 +1532,7 @@ private fun TranscribeTab(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "共 ${inputSummary.items.size} 张 · 预计滑窗 $totalWin 窗",
+                                    text = "共 ${inputSummary.items.size} 张",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1556,7 +1545,7 @@ private fun TranscribeTab(
                         }
                         inputSummary.items.take(4).forEachIndexed { idx, item ->
                             Text(
-                                text = "${idx + 1}. ${item.displayName} (${item.width}×${item.height})",
+                                text = "${idx + 1}. ${item.displayName}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = FontFamily.Monospace,
                                 maxLines = 1,
@@ -1565,7 +1554,7 @@ private fun TranscribeTab(
                         }
                         if (inputSummary.items.size > 4) {
                             Text(
-                                text = "… 其余 ${inputSummary.items.size - 4} 张已按自然序排好",
+                                text = "… 另有 ${inputSummary.items.size - 4} 张",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1587,8 +1576,9 @@ private fun TranscribeTab(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${inputSummary.pageCount} 页 · 直提原图 ${inputSummary.directImageCount} 张 · 回退 ${inputSummary.fallbackPageCount} 页",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "共 ${inputSummary.pageCount} 页",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             if (!isJobRunning) {
@@ -1597,11 +1587,6 @@ private fun TranscribeTab(
                                 }
                             }
                         }
-                        Text(
-                            text = "首页 ${inputSummary.firstPageSize ?: "未知"} · 预计滑窗 ${inputSummary.estimatedTotalWindows} 窗（后台保活流式逐页处理）",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
                 }
             }
@@ -1610,92 +1595,44 @@ private fun TranscribeTab(
         // 3. Clean options card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 OptionToggleRow(
                     icon = Icons.Rounded.Build,
-                    title = "MoeTalk 分支管理打包",
-                    subtitle = "多图 / 多页生成根目录章节卡，导入不卡顿",
+                    title = "按页分章节（MoeTalk 分支）",
+                    subtitle = null,
                     checked = useMoeTalkBranches,
                     enabled = !isJobRunning,
                     onCheckedChange = onToggleBranches,
                 )
                 HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 6.dp),
+                    modifier = Modifier.padding(vertical = 4.dp),
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
                 OptionToggleRow(
                     icon = Icons.Rounded.Face,
-                    title = "视觉头像与差分匹配",
-                    subtitle = if (visualPackReady) "外部视觉扩展包已就绪，自动匹配对应头像与差分索引"
-                    else "未下载视觉匹配与表情扩展包（可选 +27 MiB）",
+                    title = "头像与差分识别",
+                    subtitle = if (visualPackReady) null else "需在模型页下载",
                     checked = useCcipVisualMatch && visualPackReady,
                     enabled = !isJobRunning && visualPackReady,
                     onCheckedChange = onToggleCcip,
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 6.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-                OptionToggleRow(
-                    icon = Icons.Rounded.Star,
-                    title = "MoeTalk 社区拓展差分（CFID_6）",
-                    subtitle = if (cfid6PackReady) "已就绪（+245 套 MoeTalk 内置自定拓展差分，如宫子435），按需开关"
-                    else "未下载社区拓展差分包（可选，可在「模型」页单独下载）",
-                    checked = useCfid6Extension && cfid6PackReady && useCcipVisualMatch && visualPackReady,
-                    enabled = !isJobRunning && visualPackReady && useCcipVisualMatch && cfid6PackReady,
-                    onCheckedChange = onToggleCfid6,
-                )
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 6.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val backendDesc = when (backendMode) {
-                        OnnxTranscriptionEngine.BACKEND_AUTO_GPU_CPU -> "det 走 OpenCL GPU，OCR 与 PE-Core 视觉编码走 ARMv8.2-FP16 CPU"
-                        OnnxTranscriptionEngine.BACKEND_OPENCL_ALL -> "全部模型走 OpenCL GPU（首次会编译并缓存 Shader）"
-                        OnnxTranscriptionEngine.BACKEND_VULKAN_ALL -> "全部 4 模型走 Vulkan Compute GPU（不支持时自动回退 CPU）"
-                        else -> "全部 4 模型走 MNN ARMv9 FP16 CPU（4 线程基准模式）"
-                    }
-                    Column {
-                        Text(
-                            text = "MNN 3.6 推理后端",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = backendDesc,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    val backendOptions = listOf(
-                        OnnxTranscriptionEngine.BACKEND_AUTO_GPU_CPU to "自动",
-                        OnnxTranscriptionEngine.BACKEND_OPENCL_ALL to "OpenCL",
-                        OnnxTranscriptionEngine.BACKEND_VULKAN_ALL to "Vulkan",
-                        OnnxTranscriptionEngine.BACKEND_CPU_FP16 to "CPU",
+                if (visualPackReady) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
                     )
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        backendOptions.forEachIndexed { idx, (modeVal, label) ->
-                            SegmentedButton(
-                                selected = backendMode == modeVal,
-                                onClick = { onSelectBackendMode(modeVal) },
-                                enabled = !isJobRunning,
-                                shape = SegmentedButtonDefaults.itemShape(index = idx, count = backendOptions.size),
-                                icon = {},
-                            ) {
-                                Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
+                    OptionToggleRow(
+                        icon = Icons.Rounded.Star,
+                        title = "社区拓展差分",
+                        subtitle = if (cfid6PackReady) null else "需在模型页下载",
+                        checked = useCfid6Extension && cfid6PackReady && useCcipVisualMatch,
+                        enabled = !isJobRunning && useCcipVisualMatch && cfid6PackReady,
+                        onCheckedChange = onToggleCfid6,
+                    )
                 }
             }
         }
@@ -1706,22 +1643,18 @@ private fun TranscribeTab(
             val frac = if (cp.totalItems > 0) (cp.completedItems.toFloat() / cp.totalItems).coerceIn(0f, 1f) else 0f
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = if (resumableJob.wasPausedByUser) {
-                                "已暂停任务 · ${cp.title}"
-                            } else {
-                                "检测到未完成断点 · ${cp.title}"
-                            },
+                            text = if (resumableJob.wasPausedByUser) "已暂停 · ${cp.title}" else "未完成 · ${cp.title}",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -1736,18 +1669,13 @@ private fun TranscribeTab(
                         )
                     }
                     LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                    Text(
-                        text = "已完成 ${cp.completedItems}/${cp.totalItems} 页（${cp.totalLines} 行），可从第 ${cp.completedItems + 1} 页无缝继续，或直接预览已产出结果。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
                             onClick = { onResumeTranscription(resumableJob) },
-                            modifier = Modifier.weight(1.3f),
+                            modifier = Modifier.weight(1.2f),
                             shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         ) {
@@ -1776,7 +1704,7 @@ private fun TranscribeTab(
             }
         }
 
-        // 3c. Gentle battery optimization hint for long background GPU jobs (OriginOS/HyperOS/ColorOS)
+        // 3c. Compact battery optimization hint
         if (!isIgnoringBatteryOpt) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1787,12 +1715,12 @@ private fun TranscribeTab(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "后台长任务防冻结：建议在系统电池设置中设为「允许后台高耗电 / 无限制」",
+                        text = "允许后台运行以防长任务中断",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -1808,23 +1736,23 @@ private fun TranscribeTab(
             }
         }
 
-        // 4. Live progress card (shown when running or recently errored)
+        // 4. Live progress card
         if (isJobRunning && batchProgress != null) {
             val prog = batchProgress
             val frac = if (prog.totalItems > 0) (prog.completedItems.toFloat() / prog.totalItems).coerceIn(0f, 1f) else null
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "正在离线转录 · ${prog.currentLabel}",
+                            text = "正在转录 · ${prog.currentLabel}",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -1845,36 +1773,40 @@ private fun TranscribeTab(
                     } else {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
-                    Text(
-                        text = prog.detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    if (prog.detail.isNotBlank()) {
+                        Text(
+                            text = prog.detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     if (liveCompletedCount > 0) {
                         FilledTonalButton(
                             onClick = onPreviewPartialResult,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("即时预览 / 导出已完成 $liveCompletedCount 页", maxLines = 1, softWrap = false)
+                            Text("预览已完成 $liveCompletedCount 页", maxLines = 1, softWrap = false)
                         }
                     }
                 }
             }
         }
 
-        // 4b. Live Debug & Profiling Console Card (always visible once logs exist)
+        // 4b. Collapsible log console (collapsed by default)
         if (liveLogText.isNotEmpty() || liveProfileSummary.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1884,9 +1816,9 @@ private fun TranscribeTab(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "运行日志与性能 Profile",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
+                                text = "运行日志",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
                             )
                             if (liveProfileSummary.isNotEmpty()) {
                                 Text(
@@ -1894,7 +1826,7 @@ private fun TranscribeTab(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontFamily = FontFamily.Monospace,
                                     color = MaterialTheme.colorScheme.secondary,
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -1916,10 +1848,10 @@ private fun TranscribeTab(
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(250.dp),
+                                    .height(220.dp),
                             ) {
                                 Text(
-                                    text = liveLogText.ifEmpty { "等待引擎输出…" },
+                                    text = liveLogText.ifEmpty { "等待输出…" },
                                     color = Color(0xFFE2E8F0),
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
@@ -1942,7 +1874,7 @@ private fun TranscribeTab(
                                 ) {
                                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("复制日志", maxLines = 1, softWrap = false)
+                                    Text("复制", maxLines = 1, softWrap = false)
                                 }
                                 OutlinedButton(
                                     onClick = onExportLog,
@@ -1952,7 +1884,7 @@ private fun TranscribeTab(
                                 ) {
                                     Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("导出 .log", maxLines = 1, softWrap = false)
+                                    Text("导出", maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -1982,12 +1914,12 @@ private fun TranscribeTab(
                 onClick = onGoToModels,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(50.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("前往下载基础模型包（约 38 MiB）", fontWeight = FontWeight.SemiBold)
+                Text("下载基础模型（38 MB）", fontWeight = FontWeight.SemiBold)
             }
         } else if (isJobRunning) {
             Row(
@@ -1997,20 +1929,20 @@ private fun TranscribeTab(
                 FilledTonalButton(
                     onClick = onPauseTranscription,
                     modifier = Modifier
-                        .weight(1.15f)
-                        .height(52.dp),
+                        .weight(1.1f)
+                        .height(50.dp),
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 ) {
                     Icon(Icons.Rounded.Menu, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("暂停（存断点）", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    Text("暂停", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
                 OutlinedButton(
                     onClick = onStopTranscription,
                     modifier = Modifier
-                        .weight(0.85f)
-                        .height(52.dp),
+                        .weight(0.9f)
+                        .height(50.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
@@ -2018,7 +1950,7 @@ private fun TranscribeTab(
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("停止任务", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    Text("停止", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                 }
             }
         } else {
@@ -2027,12 +1959,12 @@ private fun TranscribeTab(
                 enabled = inputSummary != null && !isScanningInput,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
+                    .height(50.dp),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("开始离线转录", fontWeight = FontWeight.SemiBold)
+                Text("开始转录", fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -2118,10 +2050,9 @@ private fun ResultTab(
                 ) {
                     Text(
                         text = if (isJobRunning) {
-                            if (done > 0) "转录进行中 · 已同步 $done/$total 页，可直接预览或导出"
-                            else "转录进行中 · 首页完成后将自动显示结果"
+                            if (done > 0) "转录中 $done/$total 页" else "转录中…"
                         } else {
-                            "部分完成 · 已保留前 $done/$total 页，可直接预览或导出"
+                            "已完成 $done/$total 页"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -2163,7 +2094,6 @@ private fun ResultTab(
                     if (out.matchedAvatars > 0 || out.matchedVisuals > 0) {
                         StatChip("头像 ${out.matchedAvatars} · 差分 ${out.matchedVisuals}")
                     }
-                    StatChip(if (out.usedBranches) "MoeTalk 分支" else "单流合并")
                 }
             }
         }
@@ -2239,7 +2169,6 @@ private fun ResultTab(
 private fun SourcePickerTile(
     icon: ImageVector,
     title: String,
-    subtitle: String,
     tint: Color,
     containerColor: Color,
     enabled: Boolean,
@@ -2248,35 +2177,29 @@ private fun SourcePickerTile(
 ) {
     Card(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 16.dp, horizontal = 8.dp),
+                .padding(vertical = 14.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(containerColor),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(imageVector = icon, contentDescription = title, tint = tint, modifier = Modifier.size(24.dp))
+                Icon(imageVector = icon, contentDescription = title, tint = tint, modifier = Modifier.size(22.dp))
             }
             Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
         }
     }
 }
@@ -2285,7 +2208,7 @@ private fun SourcePickerTile(
 private fun OptionToggleRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
@@ -2293,7 +2216,7 @@ private fun OptionToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -2301,15 +2224,17 @@ private fun OptionToggleRow(
             imageVector = icon,
             contentDescription = null,
             tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Switch(
             checked = checked,
@@ -2406,15 +2331,15 @@ private fun PrivacyConsentScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = "• 纯端侧离线处理：您选择的图片、文件夹与 PDF 均在手机本地完成版面分析与 OCR 识别，绝不上传至任何服务器。",
+                            text = "• 本地离线识别：图片与 PDF 仅在手机本地处理，不上传服务器。",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
-                            text = "• 最小权限原则：通过系统文件选择器读取您主动授权的文件，不申请全局存储、通讯录、位置或设备标识符权限。",
+                            text = "• 按需授权文件：仅读取您主动选择的文件，不收集设备或个人隐私信息。",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
-                            text = "• 网络仅用于下载模型与检查更新：在您点击「同意」前不会发起任何网络请求；后续联网仅用于从配置源下载离线识别模型包与检查应用版本更新。",
+                            text = "• 联网用途：仅用于下载离线模型包与检查应用更新。",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

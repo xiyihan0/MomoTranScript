@@ -73,8 +73,8 @@ object ModelPackCatalog {
     val packs: List<ModelPackSpec> = listOf(
         ModelPackSpec(
             id = "core_text",
-            title = "基础转录包（必选 · MNN）",
-            subtitle = "PP-DocLayoutV3 Fused-LN W8 + PP-OCRv6 Small W8",
+            title = "基础转录包（必选）",
+            subtitle = "版面与文字识别",
             required = true,
             files = listOf(
                 AssetFileSpec(DET_MODEL, 32.75),
@@ -84,8 +84,8 @@ object ModelPackCatalog {
         ),
         ModelPackSpec(
             id = "rec_medium",
-            title = "高精度级联包（可选 · MNN）",
-            subtitle = "PP-OCRv6 Medium W8，仅对弱字/低分行自动复核",
+            title = "高精度文字包",
+            subtitle = "疑难字复核",
             required = false,
             files = listOf(
                 AssetFileSpec(REC_MEDIUM_MODEL, 18.64, listOf(REC_MEDIUM_LEGACY)),
@@ -93,8 +93,8 @@ object ModelPackCatalog {
         ),
         ModelPackSpec(
             id = "moetalk_avatar",
-            title = "视觉匹配与表情扩展包（可选 · 外部源）",
-            subtitle = "PE-Core-S/16 三合一 FP16-Safe W4-HQQ（ID + 48类微表情）+ 256维索引 + q80 模板",
+            title = "头像与差分包",
+            subtitle = "匹配 MoeTalk 角色与表情",
             required = false,
             files = listOf(
                 AssetFileSpec(UNIFIED_AVATAR_MODEL, 15.16, listOf(UNIFIED_AVATAR_LEGACY, CCIP_MODEL, CCIP_LEGACY)),
@@ -106,8 +106,8 @@ object ModelPackCatalog {
         ),
         ModelPackSpec(
             id = "moetalk_cfid6",
-            title = "社区拓展差分包（可选 · CFID_6）",
-            subtitle = "MoeTalk 内置自定 245 套拓展皮肤（52,150 差分，含宫子435等），依赖上方视觉包",
+            title = "社区拓展差分包",
+            subtitle = "245 套自定皮肤差分",
             required = false,
             files = listOf(
                 AssetFileSpec(CFID6_CATALOG, 0.18),

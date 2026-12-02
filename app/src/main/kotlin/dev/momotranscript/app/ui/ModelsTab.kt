@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +41,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,17 +61,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.momotranscript.app.BuildConfig
+import dev.momotranscript.app.engine.OnnxTranscriptionEngine
 import dev.momotranscript.app.model.ModelDownloadProgress
 import dev.momotranscript.app.model.ModelPackSpec
 import dev.momotranscript.app.model.ModelPackStatus
 import dev.momotranscript.app.model.ModelScopeConfig
 import dev.momotranscript.app.update.AppReleaseInfo
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModelsTab(
     packStatuses: List<ModelPackStatus>,
     config: ModelScopeConfig,
     onSaveConfig: (ModelScopeConfig) -> Unit,
+    backendMode: Int,
+    onSelectBackendMode: (Int) -> Unit,
     downloadingPackId: String?,
     downloadProgress: ModelDownloadProgress?,
     downloadError: String?,
@@ -93,7 +101,7 @@ fun ModelsTab(
         }
     }
 
-    var expandRepoConfig by remember { mutableStateOf(false) }
+    var expandAdvanced by remember { mutableStateOf(false) }
     var repoInput by remember(config.repoId) { mutableStateOf(config.repoId) }
     var revInput by remember(config.revision) { mutableStateOf(config.revision) }
     var prefixInput by remember(config.pathPrefix) { mutableStateOf(config.pathPrefix) }
@@ -109,145 +117,42 @@ fun ModelsTab(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 1. ModelScope repository config card
-        Card(
+        // 1. Compact summary & local import bar
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            Text(
+                text = "已就绪 $readyCount/${packStatuses.size} · ${"%.1f".format(installedMiB)} MB",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onImportLocalFolder,
+                    enabled = !isImportingLocal && downloadingPackId == null && !isJobRunning,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column {
-                            Text("ModelScope 在线源", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                text = "${config.repoId} (${config.revision})",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    IconButton(onClick = { expandRepoConfig = !expandRepoConfig }) {
-                        Icon(
-                            imageVector = if (expandRepoConfig) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "展开配置",
-                        )
-                    }
+                    Icon(Icons.Rounded.List, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (isImportingLocal) "导入中…" else "导入本地",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                    )
                 }
-
-                AnimatedVisibility(visible = expandRepoConfig) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        OutlinedTextField(
-                            value = repoInput,
-                            onValueChange = { repoInput = it },
-                            label = { Text("ModelScope 仓库 ID") },
-                            placeholder = { Text("例如 xiyihan/momotranscript-models") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = revInput,
-                                onValueChange = { revInput = it },
-                                label = { Text("分支 / Tag") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                            OutlinedTextField(
-                                value = prefixInput,
-                                onValueChange = { prefixInput = it },
-                                label = { Text("子目录（可选）") },
-                                placeholder = { Text("如 20261125") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        OutlinedTextField(
-                            value = tokenInput,
-                            onValueChange = { tokenInput = it },
-                            label = { Text("Access Token（私有库才需填写）") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            FilledTonalButton(
-                                onClick = {
-                                    onSaveConfig(
-                                        ModelScopeConfig(
-                                            repoId = repoInput.trim().ifEmpty { ModelScopeConfig.DEFAULT_REPO_ID },
-                                            revision = revInput.trim().ifEmpty { ModelScopeConfig.DEFAULT_REVISION },
-                                            pathPrefix = prefixInput.trim(),
-                                            accessToken = tokenInput.trim(),
-                                        ),
-                                    )
-                                    expandRepoConfig = false
-                                },
-                            ) {
-                                Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("保存源设置")
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                // Clean equal-width local import & refresh bar (never overflows!)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                OutlinedButton(
+                    onClick = onRefresh,
+                    enabled = downloadingPackId == null,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = onImportLocalFolder,
-                        enabled = !isImportingLocal && downloadingPackId == null && !isJobRunning,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(Icons.Rounded.List, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (isImportingLocal) "导入中…" else "本地目录导入", maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = onRefresh,
-                        enabled = downloadingPackId == null,
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("刷新", maxLines = 1)
-                    }
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("刷新", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
-
-                Text(
-                    text = "已就绪 $readyCount/${packStatuses.size} 个模块 · 占用 ${"%.1f".format(installedMiB)} MiB",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
 
@@ -277,7 +182,7 @@ fun ModelsTab(
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 border = BorderStroke(
                     width = 1.dp,
@@ -285,29 +190,30 @@ fun ModelsTab(
                     else MaterialTheme.colorScheme.outlineVariant,
                 ),
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = st.spec.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = st.spec.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "${st.spec.subtitle} · ${"%.0f".format(st.spec.approxTotalMiB)} MB",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                         StatusBadge(
                             ready = st.isReady,
                             text = if (st.isReady) "已就绪" else "${st.installedFiles}/${st.totalFiles}",
                         )
                     }
-
-                    Text(
-                        text = "${st.spec.subtitle} · 约 ${"%.1f".format(st.spec.approxTotalMiB)} MiB",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
 
                     if (isThisDownloading && downloadProgress != null) {
                         val prog = downloadProgress
@@ -330,7 +236,7 @@ fun ModelsTab(
                             "${"%.1f".format(doneMb)} MB"
                         }
                         Text(
-                            text = "[${prog.fileIndex}/${prog.fileCount}] ${prog.fileName} · $sizeText · ${"%.1f".format(spdMb)} MB/s",
+                            text = "[${prog.fileIndex}/${prog.fileCount}] $sizeText · ${"%.1f".format(spdMb)} MB/s",
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.primary,
@@ -350,9 +256,9 @@ fun ModelsTab(
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("取消下载")
+                                Text("取消")
                             }
                         } else if (!st.isReady) {
                             Button(
@@ -361,9 +267,9 @@ fun ModelsTab(
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("从 ModelScope 下载")
+                                Text("下载")
                             }
                         } else {
                             FilledTonalButton(
@@ -372,9 +278,9 @@ fun ModelsTab(
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
                             ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("校验 / 更新")
+                                Text("检查更新")
                             }
                             IconButton(
                                 onClick = { onDeletePack(st.spec) },
@@ -382,7 +288,7 @@ fun ModelsTab(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Delete,
-                                    contentDescription = "删除此模型包",
+                                    contentDescription = "删除模型包",
                                     tint = MaterialTheme.colorScheme.error,
                                 )
                             }
@@ -392,7 +298,150 @@ fun ModelsTab(
             }
         }
 
-        // 3. Technical engine info & in-app update footer
+        // 3. Collapsible Advanced Settings (inference backend, ModelScope repo, engine diagnostics)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { expandAdvanced = !expandAdvanced },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "高级设置",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expandAdvanced) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "展开高级设置",
+                    )
+                }
+
+                AnimatedVisibility(visible = expandAdvanced) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Text(
+                            text = "推理后端",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        val backendOptions = listOf(
+                            OnnxTranscriptionEngine.BACKEND_AUTO_GPU_CPU to "自动",
+                            OnnxTranscriptionEngine.BACKEND_OPENCL_ALL to "OpenCL",
+                            OnnxTranscriptionEngine.BACKEND_VULKAN_ALL to "Vulkan",
+                            OnnxTranscriptionEngine.BACKEND_CPU_FP16 to "CPU",
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            backendOptions.forEachIndexed { idx, (modeVal, label) ->
+                                SegmentedButton(
+                                    selected = backendMode == modeVal,
+                                    onClick = { onSelectBackendMode(modeVal) },
+                                    enabled = !isJobRunning,
+                                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = backendOptions.size),
+                                    icon = {},
+                                ) {
+                                    Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Text(
+                            text = "模型源",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        OutlinedTextField(
+                            value = repoInput,
+                            onValueChange = { repoInput = it },
+                            label = { Text("ModelScope 仓库") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = revInput,
+                                onValueChange = { revInput = it },
+                                label = { Text("分支") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = prefixInput,
+                                onValueChange = { prefixInput = it },
+                                label = { Text("子目录") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        OutlinedTextField(
+                            value = tokenInput,
+                            onValueChange = { tokenInput = it },
+                            label = { Text("Token（可选）") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    onSaveConfig(
+                                        ModelScopeConfig(
+                                            repoId = repoInput.trim().ifEmpty { ModelScopeConfig.DEFAULT_REPO_ID },
+                                            revision = revInput.trim().ifEmpty { ModelScopeConfig.DEFAULT_REVISION },
+                                            pathPrefix = prefixInput.trim(),
+                                            accessToken = tokenInput.trim(),
+                                        ),
+                                    )
+                                },
+                            ) {
+                                Text("保存")
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Text(
+                            text = coreVersion,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (packInspectNote.isNotEmpty()) {
+                            Text(
+                                text = "AVIFS: $packInspectNote",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Version, update & MIIT compliance footer
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainer,
             shape = RoundedCornerShape(16.dp),
@@ -406,7 +455,7 @@ fun ModelsTab(
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "端侧引擎与版本 · v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                            text = "MomoTranScript v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -451,35 +500,7 @@ fun ModelsTab(
                         }
                     }
                 }
-                Text(
-                    text = coreVersion,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (packInspectNote.isNotEmpty()) {
-                    Text(
-                        text = "MMTAVIF1: $packInspectNote",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.secondary,
-                    )
-                }
-            }
-        }
 
-        // 4. Compliance, privacy, MIIT filing & open-source notice card
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "关于与合规信息",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -509,27 +530,25 @@ fun ModelsTab(
                         Text("应用主页", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 }
-                val filingLabel = if (BuildConfig.APP_ICP_NUMBER.isNotBlank()) {
-                    "工信部 App 备案号：${BuildConfig.APP_ICP_NUMBER}（点击查询）"
-                } else {
-                    "域名备案：${BuildConfig.SITE_ICP_NUMBER} · App 备案申请中（点击查验）"
+
+                val filingNumber = BuildConfig.APP_ICP_NUMBER.ifBlank { BuildConfig.SITE_ICP_NUMBER }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = filingNumber,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { openExternalUrl("https://beian.miit.gov.cn/") },
+                    )
+                    Text(
+                        text = BuildConfig.CONTACT_EMAIL,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-                Text(
-                    text = filingLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { openExternalUrl("https://beian.miit.gov.cn/") },
-                )
-                Text(
-                    text = "开发者反馈邮箱：${BuildConfig.CONTACT_EMAIL}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "开源组件致谢：Alibaba MNN (Apache-2.0) · AOMedia libavif (BSD-2) · Apache PDFBox-Android · zstd-jni",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
         Spacer(Modifier.height(12.dp))

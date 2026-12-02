@@ -471,6 +471,60 @@ void test_wide_strip_pad_to_square() {
     std::cout << "[PASS] test_wide_strip_pad_to_square\n";
 }
 
+void test_cv_lines_reply_rim_and_ellipsis_question_mark() {
+    auto fill_rect = [](std::vector<uint8_t>& rgb, int W, int x0, int y0, int x1, int y1,
+                        uint8_t r, uint8_t g, uint8_t b) {
+        for (int y = y0; y < y1; ++y) {
+            for (int x = x0; x < x1; ++x) {
+                size_t off = (static_cast<size_t>(y) * W + x) * 3;
+                rgb[off + 0] = r; rgb[off + 1] = g; rgb[off + 2] = b;
+            }
+        }
+    };
+
+    // 1. Reply card with U-shaped border (y=6..54), 5x4 corner speck, and segmented 2px top border
+    {
+        const int W = 420, H = 96;
+        std::vector<uint8_t> rgb(static_cast<size_t>(W) * H * 3);
+        fill_rect(rgb, W, 0, 0, W, H, 242, 242, 244);
+        fill_rect(rgb, W, 10, 10, 410, 90, 255, 255, 255);
+        // Segmented 2px top border (<72% each piece, >90% combined)
+        fill_rect(rgb, W, 12, 10, 190, 12, 180, 180, 185);
+        fill_rect(rgb, W, 220, 10, 408, 12, 180, 180, 185);
+        // U-shaped border starting at y=16 (6px below box top y0=10)
+        fill_rect(rgb, W, 10, 16, 16, 90, 185, 185, 190);
+        fill_rect(rgb, W, 404, 16, 410, 90, 185, 185, 190);
+        fill_rect(rgb, W, 10, 88, 410, 90, 180, 180, 185);
+        // Real text row at y=30..50
+        for (int k = 0; k < 12; ++k) {
+            fill_rect(rgb, W, 40 + k * 24, 30, 56 + k * 24, 50, 40, 40, 45);
+        }
+        auto lines = mmt::segment_physical_lines(rgb.data(), W, H, mmt::BoxI{10, 10, 410, 90}, false);
+        assert(lines.size() == 1);
+        assert(lines[0].ink_box.y0 >= 28 && lines[0].ink_box.y1 <= 52);
+    }
+
+    // 2. Blue bubble containing "......?" (h=14 hook + gap=2 + h=4 baseline dots & '?' dot)
+    {
+        const int W = 120, H = 70;
+        std::vector<uint8_t> rgb(static_cast<size_t>(W) * H * 3);
+        fill_rect(rgb, W, 0, 0, W, H, 255, 248, 224);
+        fill_rect(rgb, W, 18, 10, 102, 60, 74, 138, 210);
+        // '?' upper hook at x=66..75, y=25..39 (h=14)
+        fill_rect(rgb, W, 66, 25, 75, 39, 255, 255, 255);
+        // 6 baseline dots + '?' bottom dot at y=41..45 (gap=2, h=4)
+        for (int dx : {30, 36, 42, 48, 54, 60}) {
+            fill_rect(rgb, W, dx, 41, dx + 3, 44, 255, 255, 255);
+        }
+        fill_rect(rgb, W, 68, 41, 71, 45, 255, 255, 255);
+        auto lines = mmt::segment_physical_lines(rgb.data(), W, H, mmt::BoxI{18, 10, 102, 60}, false);
+        assert(lines.size() == 1);
+        assert(lines[0].ink_box.y0 == 25 && lines[0].ink_box.y1 == 45);
+    }
+
+    std::cout << "[PASS] test_cv_lines_reply_rim_and_ellipsis_question_mark\n";
+}
+
 }  // namespace
 
 int main() {
@@ -484,5 +538,6 @@ int main() {
     test_cv_lines_bubble_tail_and_rounded_corners();
     test_solid_color_avatar_std_guard();
     test_wide_strip_pad_to_square();
+    test_cv_lines_reply_rim_and_ellipsis_question_mark();
     return 0;
 }

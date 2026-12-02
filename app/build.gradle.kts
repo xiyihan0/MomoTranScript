@@ -26,14 +26,14 @@ android {
     applicationId = "dev.momotranscript.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 28
-    versionName = "0.6.10"
+    versionCode = 29
+    versionName = "0.6.11"
 
     buildConfigField("String", "HOMEPAGE_URL", "\"https://www.xiyihan.cn/momotranscript/\"")
     buildConfigField("String", "PRIVACY_POLICY_URL", "\"https://www.xiyihan.cn/momotranscript/privacy.html\"")
     buildConfigField("String", "USER_AGREEMENT_URL", "\"https://www.xiyihan.cn/momotranscript/terms.html\"")
     buildConfigField("String", "SITE_ICP_NUMBER", "\"湘ICP备2023031823号-1\"")
-    buildConfigField("String", "APP_ICP_NUMBER", "\"\"")
+    buildConfigField("String", "APP_ICP_NUMBER", "\"湘ICP备2023031823号-3A\"")
     buildConfigField("String", "CONTACT_EMAIL", "\"momotranscript@xiyihan.cn\"")
 
     ndk {
