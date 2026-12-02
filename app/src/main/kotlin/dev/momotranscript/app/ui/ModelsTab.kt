@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -76,6 +77,8 @@ fun ModelsTab(
     onSaveConfig: (ModelScopeConfig) -> Unit,
     backendMode: Int,
     onSelectBackendMode: (Int) -> Unit,
+    excludeNearDuplicateNp: Boolean,
+    onToggleExcludeNearDuplicateNp: (Boolean) -> Unit,
     downloadingPackId: String?,
     downloadProgress: ModelDownloadProgress?,
     downloadError: String?,
@@ -360,6 +363,31 @@ fun ModelsTab(
                                     Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "屏蔽极近亲剧情皮",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = "如战损白子等与原皮几乎一致的变体",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = excludeNearDuplicateNp,
+                                onCheckedChange = onToggleExcludeNearDuplicateNp,
+                                enabled = !isJobRunning,
+                            )
                         }
 
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

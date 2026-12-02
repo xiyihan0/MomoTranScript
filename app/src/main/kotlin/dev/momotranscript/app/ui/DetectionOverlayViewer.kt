@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
@@ -56,6 +57,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.momotranscript.app.avatar.AvifsFrameDecoder
 import dev.momotranscript.app.nativecore.NativeDetectedElement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -120,17 +122,21 @@ fun DetectionOverlayViewer(
     val page = pages[selectedPageIdx.coerceIn(0, pages.lastIndex)]
     var showBoxes by remember { mutableStateOf(true) }
 
-    // Open a region decoder for the currently selected page (closed on page switch / dispose)
-    var regionDecoder by remember(page) { mutableStateOf<BitmapRegionDecoder?>(null) }
+    // Open a tiled image source for the currently selected page (BitmapRegionDecoder for JPEG/PNG/WebP/HEIC,
+    // with automatic full-bitmap slicing fallback for formats like AVIF that BitmapRegionDecoder does not support)
+    var tileSource by remember(page) { mutableStateOf<TileImageSource?>(null) }
+    var sourceLoadFinished by remember(page) { mutableStateOf(false) }
     LaunchedEffect(page) {
-        regionDecoder = withContext(Dispatchers.IO) {
-            openRegionDecoder(context, page)
+        sourceLoadFinished = false
+        tileSource = withContext(Dispatchers.IO) {
+            openTileImageSource(context, page)
         }
+        sourceLoadFinished = true
     }
     DisposableEffect(page) {
         onDispose {
-            runCatching { regionDecoder?.recycle() }
-            regionDecoder = null
+            runCatching { tileSource?.close() }
+            tileSource = null
         }
     }
 
@@ -212,7 +218,7 @@ fun DetectionOverlayViewer(
             }
         }
 
-        if (regionDecoder == null) {
+        if (tileSource == null) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -220,13 +226,17 @@ fun DetectionOverlayViewer(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "正在加载原图分块预览 (${page.width}×${page.height})…",
+                    text = if (!sourceLoadFinished) {
+                        "正在加载原图分块预览 (${page.width}×${page.height})…"
+                    } else {
+                        "无法加载原图预览（文件可能已失效或格式暂不支持）"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         } else {
-            val dec = regionDecoder!!
+            val source = tileSource!!
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -247,17 +257,15 @@ fun DetectionOverlayViewer(
                             }
                         }
 
-                        var tileBmp by remember(dec, y0, y1) { mutableStateOf<Bitmap?>(null) }
-                        LaunchedEffect(dec, y0, y1) {
+                        var tileBmp by remember(source, y0, y1) { mutableStateOf<Bitmap?>(null) }
+                        LaunchedEffect(source, y0, y1) {
                             tileBmp = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    synchronized(dec) {
-                                        dec.decodeRegion(Rect(0, y0, page.width, y1), BitmapFactory.Options())
-                                    }
+                                    source.decodeStrip(page.width, y0, y1)
                                 }.getOrNull()
                             }
                         }
-                        DisposableEffect(dec, y0, y1) {
+                        DisposableEffect(source, y0, y1) {
                             onDispose {
                                 tileBmp?.recycle()
                                 tileBmp = null
@@ -317,6 +325,60 @@ fun DetectionOverlayViewer(
     }
 }
 
+private sealed interface TileImageSource {
+    fun decodeStrip(pageWidth: Int, y0: Int, y1: Int): Bitmap?
+    fun close()
+
+    class Region(private val decoder: BitmapRegionDecoder) : TileImageSource {
+        override fun decodeStrip(pageWidth: Int, y0: Int, y1: Int): Bitmap? {
+            synchronized(decoder) {
+                if (decoder.isRecycled) return null
+                val right = pageWidth.coerceIn(1, decoder.width.coerceAtLeast(1))
+                val top = y0.coerceIn(0, (decoder.height - 1).coerceAtLeast(0))
+                val bottom = y1.coerceIn(top + 1, decoder.height.coerceAtLeast(top + 1))
+                return decoder.decodeRegion(Rect(0, top, right, bottom), BitmapFactory.Options())
+            }
+        }
+
+        override fun close() {
+            synchronized(decoder) {
+                if (!decoder.isRecycled) decoder.recycle()
+            }
+        }
+    }
+
+    /**
+     * Fallback for formats not supported by Android's [BitmapRegionDecoder] (notably `.avif`,
+     * `.gif`, `.bmp`): decodes once in software memory and slices 1600px vertical strips on demand
+     * so tall screenshots still stay well within GPU texture size limits.
+     */
+    class FullBitmap(private val bitmap: Bitmap) : TileImageSource {
+        override fun decodeStrip(pageWidth: Int, y0: Int, y1: Int): Bitmap? {
+            synchronized(bitmap) {
+                if (bitmap.isRecycled) return null
+                val w = pageWidth.coerceIn(1, bitmap.width.coerceAtLeast(1))
+                val top = y0.coerceIn(0, (bitmap.height - 1).coerceAtLeast(0))
+                val h = (y1 - top).coerceIn(1, (bitmap.height - top).coerceAtLeast(1))
+                return Bitmap.createBitmap(bitmap, 0, top, w, h)
+            }
+        }
+
+        override fun close() {
+            synchronized(bitmap) {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        }
+    }
+}
+
+private fun openTileImageSource(context: Context, page: PagePreviewRecord): TileImageSource? {
+    // 1. Fast zero-copy streaming path for JPEG / PNG / WebP / HEIC
+    openRegionDecoder(context, page)?.let { return TileImageSource.Region(it) }
+    // 2. Fallback for AVIF / GIF / BMP (decoded to software bitmap, sliced into 1600px GPU tiles)
+    decodeFallbackBitmap(context, page)?.let { return TileImageSource.FullBitmap(it) }
+    return null
+}
+
 private fun openRegionDecoder(context: Context, page: PagePreviewRecord): BitmapRegionDecoder? {
     val filePath = page.previewImagePath
     if (!filePath.isNullOrBlank() && File(filePath).isFile) {
@@ -341,6 +403,52 @@ private fun openRegionDecoder(context: Context, page: PagePreviewRecord): Bitmap
                 }
             }
         }.getOrNull()
+    }
+    return null
+}
+
+private fun decodeFallbackBitmap(context: Context, page: PagePreviewRecord): Bitmap? {
+    val filePath = page.previewImagePath
+    if (!filePath.isNullOrBlank()) {
+        val file = File(filePath)
+        if (file.isFile) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val decoded = runCatching {
+                    val src = ImageDecoder.createSource(file)
+                    ImageDecoder.decodeBitmap(src) { dec, _, _ ->
+                        dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    }
+                }.getOrNull()
+                if (decoded != null) return decoded
+            }
+            val bf = runCatching { BitmapFactory.decodeFile(filePath) }.getOrNull()
+            if (bf != null) return bf
+            val avif = runCatching { AvifsFrameDecoder.decodeSingleBitmap(file.readBytes()) }.getOrNull()
+            if (avif != null) return avif
+        }
+    }
+    val uriStr = page.imageUri
+    if (!uriStr.isNullOrBlank()) {
+        val uri = Uri.parse(uriStr)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val src = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(src) { dec, _, _ ->
+                    dec.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
+        val bf = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+        if (bf != null) return bf
+        val avif = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                AvifsFrameDecoder.decodeSingleBitmap(stream.readBytes())
+            }
+        }.getOrNull()
+        if (avif != null) return avif
     }
     return null
 }

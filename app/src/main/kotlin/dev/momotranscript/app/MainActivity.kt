@@ -18,7 +18,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -172,6 +171,7 @@ private const val PREF_REVISION = "ms_revision"
 private const val PREF_PREFIX = "ms_prefix"
 private const val PREF_TOKEN = "ms_token"
 private const val PREF_BACKEND_MODE = "mnn_backend_mode"
+private const val PREF_EXCLUDE_NEAR_DUP_NP = "exclude_near_dup_np"
 private const val PREF_PRIVACY_CONSENT_V1 = "privacy_consent_v1"
 
 class MainActivity : ComponentActivity() {
@@ -285,6 +285,17 @@ private fun loadBackendMode(context: Context): Int {
 private fun saveBackendMode(context: Context, mode: Int) {
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
         .putInt(PREF_BACKEND_MODE, mode)
+        .apply()
+}
+
+private fun loadExcludeNearDuplicateNp(context: Context): Boolean {
+    return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(PREF_EXCLUDE_NEAR_DUP_NP, true)
+}
+
+private fun saveExcludeNearDuplicateNp(context: Context, enabled: Boolean) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        .putBoolean(PREF_EXCLUDE_NEAR_DUP_NP, enabled)
         .apply()
 }
 
@@ -438,6 +449,7 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
     var useMoeTalkBranches by remember { mutableStateOf(true) }
     var useCcipVisualMatch by remember { mutableStateOf(true) }
     var useCfid6Extension by remember { mutableStateOf(true) }
+    var excludeNearDuplicateNp by remember { mutableStateOf(loadExcludeNearDuplicateNp(context)) }
     var selectedBackendMode by remember { mutableIntStateOf(loadBackendMode(context)) }
 
     var isJobRunning by remember { mutableStateOf(false) }
@@ -765,9 +777,14 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
     }
 
     val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50),
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         if (uris.isNotEmpty()) {
+            for (u in uris) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
             scope.launch {
                 isScanningInput = true
                 scanError = null
@@ -1108,9 +1125,7 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
                     liveLogText = liveLogText,
                     runError = runError,
                     onPickImages = {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
+                        photoPicker.launch(arrayOf("image/*"))
                     },
                     onPickFolder = { folderPicker.launch(null) },
                     onPickPdf = { pdfPicker.launch(arrayOf("application/pdf")) },
@@ -1156,6 +1171,7 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
                                 useBranches = useMoeTalkBranches,
                                 useCcipVisual = useCcipVisualMatch && visualPackReady,
                                 useCfid6Extension = useCcipVisualMatch && visualPackReady && useCfid6Extension && cfid6PackReady,
+                                excludeNearDuplicateNp = excludeNearDuplicateNp,
                                 backendMode = selectedBackendMode,
                             )
                             is BatchInputSummary.PdfDocument -> TranscriptionJobSpec(
@@ -1167,6 +1183,7 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
                                 useBranches = useMoeTalkBranches,
                                 useCcipVisual = useCcipVisualMatch && visualPackReady,
                                 useCfid6Extension = useCcipVisualMatch && visualPackReady && useCfid6Extension && cfid6PackReady,
+                                excludeNearDuplicateNp = excludeNearDuplicateNp,
                                 backendMode = selectedBackendMode,
                             )
                         }
@@ -1289,6 +1306,11 @@ private fun MomoTranScriptApp(incomingPayload: IncomingPayload?) {
                     onSelectBackendMode = { mode ->
                         selectedBackendMode = mode
                         saveBackendMode(context, mode)
+                    },
+                    excludeNearDuplicateNp = excludeNearDuplicateNp,
+                    onToggleExcludeNearDuplicateNp = { enabled ->
+                        excludeNearDuplicateNp = enabled
+                        saveExcludeNearDuplicateNp(context, enabled)
                     },
                     downloadingPackId = downloadingPackId,
                     downloadProgress = downloadProgress,

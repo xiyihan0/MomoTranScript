@@ -765,6 +765,8 @@ object BatchTranscriptionPipeline {
                     val tExt0 = System.nanoTime()
                     val bitmap = context.contentResolver.openInputStream(item.uri)?.use { stream ->
                         BitmapFactory.decodeStream(stream)
+                    } ?: context.contentResolver.openInputStream(item.uri)?.use { stream ->
+                        dev.momotranscript.app.avatar.AvifsFrameDecoder.decodeSingleBitmap(stream.readBytes())
                     } ?: continue
                     val (rgb, w, h) = bitmapToRgbAndRecycle(bitmap)
                     val extractMs = (System.nanoTime() - tExt0) / 1_000_000L

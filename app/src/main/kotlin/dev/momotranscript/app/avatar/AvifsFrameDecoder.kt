@@ -11,6 +11,53 @@ import java.nio.ByteBuffer
  */
 object AvifsFrameDecoder {
 
+    /**
+     * Probes the dimensions of a single-frame `.avif` payload without allocating pixel buffers.
+     */
+    fun probeDimensions(avifBytes: ByteArray): Pair<Int, Int>? {
+        if (avifBytes.size < 12) return null
+        val direct = ByteBuffer.allocateDirect(avifBytes.size)
+        direct.put(avifBytes)
+        direct.flip()
+        val decoder = AvifDecoder.create(direct, 1) ?: return null
+        return try {
+            val w = decoder.width
+            val h = decoder.height
+            if (w > 0 && h > 0) w to h else null
+        } finally {
+            decoder.release()
+        }
+    }
+
+    /**
+     * Decodes the first frame of a single-frame `.avif` image into an ARGB_8888 [Bitmap].
+     */
+    fun decodeSingleBitmap(
+        avifBytes: ByteArray,
+        threads: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 4),
+    ): Bitmap? {
+        if (avifBytes.size < 12) return null
+        val direct = ByteBuffer.allocateDirect(avifBytes.size)
+        direct.put(avifBytes)
+        direct.flip()
+        val decoder = AvifDecoder.create(direct, threads) ?: return null
+        return try {
+            val w = decoder.width
+            val h = decoder.height
+            if (w <= 0 || h <= 0) return null
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val rc = decoder.nextFrame(bmp)
+            if (rc == 0) {
+                bmp
+            } else {
+                bmp.recycle()
+                null
+            }
+        } finally {
+            decoder.release()
+        }
+    }
+
     fun decodeSequenceRgb(
         avifsBytes: ByteArray,
         expectedCount: Int,

@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import dev.momotranscript.app.avatar.AvifsFrameDecoder
 import dev.momotranscript.app.nativecore.NativeCore
 
 sealed interface BatchInputSummary {
@@ -61,16 +62,29 @@ object InputBatchScanner {
                     BitmapFactory.decodeStream(stream, null, opts)
                 }
             }
-            if (opts.outWidth <= 0 || opts.outHeight <= 0) return@mapNotNull null
-            val windows = NativeCore.planFixedWindows(opts.outWidth, opts.outHeight)
+            var w = opts.outWidth
+            var h = opts.outHeight
+            if (w <= 0 || h <= 0) {
+                val avifDim = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        AvifsFrameDecoder.probeDimensions(stream.readBytes())
+                    }
+                }.getOrNull()
+                if (avifDim != null) {
+                    w = avifDim.first
+                    h = avifDim.second
+                }
+            }
+            if (w <= 0 || h <= 0) return@mapNotNull null
+            val windows = NativeCore.planFixedWindows(w, h)
             ImageInputItem(
                 uri = uri,
                 displayName = name,
-                width = opts.outWidth,
-                height = opts.outHeight,
+                width = w,
+                height = h,
                 plannedWindows = windows.size.coerceAtLeast(1),
             )
-        }
+        }.sortedWith(compareBy(NaturalSort.comparator) { it.displayName })
         return BatchInputSummary.Images(items = items, folderName = folderName)
     }
 

@@ -64,6 +64,7 @@ class OnnxAvatarMatcher(
     private val backendMode: Int = OnnxTranscriptionEngine.BACKEND_AUTO_GPU_CPU,
     private val cacheDir: File? = null,
     includeCfid6: Boolean = false,
+    private val excludeNearDuplicateNp: Boolean = true,
 ) : Closeable {
 
     val gallery: AvatarGallery
@@ -360,6 +361,14 @@ class OnnxAvatarMatcher(
             var bestJ = 0
             var bestAdj = Float.NEGATIVE_INFINITY
             for (j in 0 until avRows) {
+                if (excludeNearDuplicateNp) {
+                    val skip = if (j < nChars) {
+                        gallery.nearDuplicateNpCharMask[j]
+                    } else {
+                        gallery.nearDuplicateNpSkinMask[j - nChars]
+                    }
+                    if (skip) continue
+                }
                 val candChar = candidateCharacter(j)
                 val adj = baseSims[j] + if (priorCanons.isNotEmpty() && candChar in priorCanons) NAME_PRIOR_BONUS else 0f
                 if (adj > bestAdj) {
@@ -592,7 +601,16 @@ class OnnxAvatarMatcher(
                         }
                     }
                 }
-                val topSkins = topKIndices(sSimsAdj, TOP_K_SKINS)
+                if (excludeNearDuplicateNp) {
+                    for (si in gallery.nearDuplicateNpSkinMask.indices) {
+                        if (gallery.nearDuplicateNpSkinMask[si]) {
+                            sSimsAdj[si] = Float.NEGATIVE_INFINITY
+                        }
+                    }
+                }
+                val topSkins = topKIndices(sSimsAdj, TOP_K_SKINS).filter { si ->
+                    !excludeNearDuplicateNp || !gallery.nearDuplicateNpSkinMask[si]
+                }
                 if (topSkins.isNotEmpty() && sSimsRaw[topSkins[0]] >= CHARFACE_STAGE1_THRESHOLD) {
                     for (si in topSkins) {
                         val s1Raw = sSimsRaw[si]

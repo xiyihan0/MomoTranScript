@@ -130,6 +130,8 @@ class AvatarGallery(
     val canonToDefaultHead: Map<String, String>
     val officialCanons: Set<String>
     val packV2ToMoetalkExpr: Map<Pair<String, Int>, String>
+    val nearDuplicateNpCharMask: BooleanArray
+    val nearDuplicateNpSkinMask: BooleanArray
 
     private val baseSkinCount: Int
     private val packRaf: RandomAccessFile?
@@ -288,6 +290,10 @@ class AvatarGallery(
         canonToDefaultHead = headMap
         officialCanons = official
         packV2ToMoetalkExpr = p2Map
+
+        // Flag near-duplicate NPxxxx story/battle-damaged skins & avatars (cos >= 0.92 vs same-character canonical official asset)
+        nearDuplicateNpCharMask = computeNearDuplicateNpCharMask(catalog.chars, charEmb)
+        nearDuplicateNpSkinMask = computeNearDuplicateNpSkinMask(catalog.skins, skinEmb)
 
         // Open optional MMTAVIF1 Stage-2 container (prefer slim q80 pack, fall back to legacy q92)
         val packQ80 = File(avatarDir, "stage2_templates_q80.avifs.pack")
@@ -458,6 +464,84 @@ class AvatarGallery(
     }
 
     companion object {
+        private val NP_ID_REGEX = Regex("^NP\\d+", RegexOption.IGNORE_CASE)
+        private const val NEAR_DUP_NP_THRESHOLD = 0.92f
+
+        private fun isNpId(id: String): Boolean = NP_ID_REGEX.containsMatchIn(id)
+        private fun isCfidId(id: String): Boolean = id.startsWith("CFID_", ignoreCase = true)
+
+        private fun cosineAt(mat: FloatMatrix, i: Int, j: Int): Float {
+            val cols = mat.cols
+            val oi = i * cols
+            val oj = j * cols
+            var dot = 0f
+            var ni = 0f
+            var nj = 0f
+            for (k in 0 until cols) {
+                val a = mat.data[oi + k]
+                val b = mat.data[oj + k]
+                dot += a * b
+                ni += a * a
+                nj += b * b
+            }
+            val denom = kotlin.math.sqrt(ni * nj)
+            return if (denom > 1e-8f) dot / denom else 0f
+        }
+
+        internal fun computeNearDuplicateNpCharMask(chars: List<CatalogChar>, emb: FloatMatrix): BooleanArray {
+            val mask = BooleanArray(chars.size)
+            if (chars.isEmpty() || emb.rows != chars.size) return mask
+            val canonByChar = HashMap<String, MutableList<Int>>()
+            for (i in chars.indices) {
+                val rec = chars[i]
+                if (rec.source != "moetalk:Char") continue
+                val stem = rec.assetId.substringAfterLast('/').ifEmpty { rec.skin }
+                if (!isNpId(stem) && !isCfidId(stem)) {
+                    canonByChar.getOrPut(rec.character) { ArrayList() }.add(i)
+                }
+            }
+            for (i in chars.indices) {
+                val rec = chars[i]
+                if (rec.source != "moetalk:Char") continue
+                val stem = rec.assetId.substringAfterLast('/').ifEmpty { rec.skin }
+                if (!isNpId(stem)) continue
+                val cands = canonByChar[rec.character] ?: continue
+                for (j in cands) {
+                    if (cosineAt(emb, i, j) >= NEAR_DUP_NP_THRESHOLD) {
+                        mask[i] = true
+                        break
+                    }
+                }
+            }
+            return mask
+        }
+
+        internal fun computeNearDuplicateNpSkinMask(skins: List<CatalogSkin>, emb: FloatMatrix): BooleanArray {
+            val mask = BooleanArray(skins.size)
+            if (skins.isEmpty() || emb.rows != skins.size) return mask
+            val canonByChar = HashMap<String, MutableList<Int>>()
+            for (i in skins.indices) {
+                val sk = skins[i]
+                if (sk.source != "moetalk:CharFace") continue
+                if (!isNpId(sk.skinId) && !isCfidId(sk.skinId)) {
+                    canonByChar.getOrPut(sk.character) { ArrayList() }.add(i)
+                }
+            }
+            for (i in skins.indices) {
+                val sk = skins[i]
+                if (sk.source != "moetalk:CharFace") continue
+                if (!isNpId(sk.skinId)) continue
+                val cands = canonByChar[sk.character] ?: continue
+                for (j in cands) {
+                    if (cosineAt(emb, i, j) >= NEAR_DUP_NP_THRESHOLD) {
+                        mask[i] = true
+                        break
+                    }
+                }
+            }
+            return mask
+        }
+
         private fun decompressZst(compressed: ByteArray): ByteArray {
             val exactSize = Zstd.getFrameContentSize(compressed)
             if (exactSize > 0L && exactSize <= 64L * 1024L * 1024L) {

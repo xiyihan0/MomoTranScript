@@ -52,6 +52,7 @@ data class TranscriptionJobSpec(
     val useBranches: Boolean = true,
     val useCcipVisual: Boolean = true,
     val useCfid6Extension: Boolean = false,
+    val excludeNearDuplicateNp: Boolean = true,
     val backendMode: Int = OnnxTranscriptionEngine.BACKEND_AUTO_GPU_CPU,
 )
 
@@ -256,6 +257,7 @@ class TranscriptionWorker(
                         backendMode = spec.backendMode,
                         cacheDir = applicationContext.cacheDir,
                         includeCfid6 = spec.useCfid6Extension,
+                        excludeNearDuplicateNp = spec.excludeNearDuplicateNp,
                     ).also { m ->
                         val cp = m.initProfile
                         appendLog(
